@@ -2,8 +2,11 @@
 
 > **Last Updated:** 2026-11-30
 > **Current Version:** 1.1.0
-> **Store Listing URL:** Pending initial upload
-> **Developer Account:** a895047059 / Yuanqiang Leng (hello@lyq705.com)
+> **Submission Status:** Submitted — `Pending review` (auto-publish on approval, 2026-11-30)
+> **Extension ID:** `aggpjlgennkdghljepcnkanmhieiojdg`
+> **Store Listing URL (once approved):** https://chromewebstore.google.com/detail/aggpjlgennkdghljepcnkanmhieiojdg
+> **Official Website (GSC Verified):** https://nodebudget.dev/
+> **Publisher Account:** NodeBudget (`non-trader`, contact `hello@lyq705.com` verified)
 
 ---
 
