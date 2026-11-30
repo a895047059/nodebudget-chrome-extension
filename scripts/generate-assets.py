@@ -114,22 +114,44 @@ def build_store_screenshots():
             draw.line([(x, 0), (x, h)], fill="#ece8df", width=1)
         for y in range(0, h, 32):
             draw.line([(0, y), (w, y)], fill="#ece8df", width=1)
-        # Left editorial panel
+        # Left editorial panel (strictly wrapped to stay clear of right card at x=690)
         icon = Image.open(os.path.join(ICONS_DIR, "icon-48.png")).convert("RGBA")
-        img.paste(icon, (72, 86), icon)
-        draw.text((134, 96), "NodeBudget", fill="#14161a", font=load_font(28, True))
-        draw.rounded_rectangle([72, 168, 360, 204], radius=18, fill="#14161a")
-        draw.text((92, 178), "ZERO PERMISSIONS · 100% OFFLINE", fill="#2dd4bf", font=load_font(14, True))
-        draw.text((72, 232), title, fill="#14161a", font=load_font(38, True))
-        draw.text((72, 294), sub, fill="#4f5662", font=load_font(20, False))
-        draw.rounded_rectangle([72, 360, 620, 460], radius=12, fill="#ffffff", outline="#d7d1c5", width=2)
-        draw.rectangle([72, 360, 78, 460], fill="#c93d0b")
-        draw.text((98, 380), "MODELED SCENARIO", fill="#c93d0b", font=load_font(13, True))
-        draw.text((98, 404), pill_text, fill="#14161a", font=load_font(18, True))
-        draw.text((98, 432), summary, fill="#4f5662", font=load_font(15, False))
-        draw.text((72, 510), "✓ Zero network calls or browsing history access", fill="#0a6e54", font=load_font(18, True))
-        draw.text((72, 548), "✓ Pre-fills full charts & Ollama flags on nodebudget.dev", fill="#0a6e54", font=load_font(18, True))
-        draw.text((72, 586), "✓ Works completely offline on any tab", fill="#0a6e54", font=load_font(18, True))
+        img.paste(icon, (72, 78), icon)
+        draw.text((134, 88), "NodeBudget", fill="#14161a", font=load_font(28, True))
+        draw.rounded_rectangle([72, 152, 368, 188], radius=18, fill="#14161a")
+        draw.text((92, 162), "ZERO PERMISSIONS · 100% OFFLINE", fill="#2dd4bf", font=load_font(14, True))
+
+        # Wrap headline and subtitle cleanly within x <= 640
+        def draw_wrapped(text, x, y, font, fill, max_w, line_h):
+            words = text.split()
+            lines, cur = [], ""
+            for w_tok in words:
+                cand = f"{cur} {w_tok}".strip()
+                if draw.textlength(cand, font=font) <= max_w or not cur:
+                    cur = cand
+                else:
+                    lines.append(cur)
+                    cur = w_tok
+            if cur:
+                lines.append(cur)
+            for idx_l, ln in enumerate(lines):
+                draw.text((x, y + idx_l * line_h), ln, fill=fill, font=font)
+            return y + len(lines) * line_h
+
+        y_after_h = draw_wrapped(title, 72, 212, load_font(36, True), "#14161a", 570, 44)
+        y_after_s = draw_wrapped(sub, 72, y_after_h + 10, load_font(19, False), "#4f5662", 570, 28)
+
+        card_y = max(368, y_after_s + 24)
+        draw.rounded_rectangle([72, card_y, 642, card_y + 106], radius=12, fill="#ffffff", outline="#d7d1c5", width=2)
+        draw.rectangle([72, card_y, 78, card_y + 106], fill="#c93d0b")
+        draw.text((98, card_y + 16), "MODELED SCENARIO", fill="#c93d0b", font=load_font(13, True))
+        draw.text((98, card_y + 40), pill_text, fill="#14161a", font=load_font(17, True))
+        draw.text((98, card_y + 70), summary, fill="#4f5662", font=load_font(14, False))
+
+        bul_y = card_y + 140
+        draw.text((72, bul_y), "✓ Zero network calls or browsing history access", fill="#0a6e54", font=load_font(17, True))
+        draw.text((72, bul_y + 36), "✓ Pre-fills full charts & Ollama flags on nodebudget.dev", fill="#0a6e54", font=load_font(17, True))
+        draw.text((72, bul_y + 72), "✓ Works completely offline on any tab", fill="#0a6e54", font=load_font(17, True))
 
         # Right simulated extension popup card
         px, py, pw, ph = 690, 64, 520, 672
