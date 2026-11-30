@@ -106,7 +106,7 @@ function renderVram() {
   }
 
   document.getElementById('v-link').href =
-    `https://nodebudget.dev/tools/local-llm-vram-mini-pc-checker/?model=${encodeURIComponent(modelKey)}&q=${encodeURIComponent(quantKey)}&ctx=${ctxK}&kv=${encodeURIComponent(kvKey)}`;
+    `https://nodebudget.dev/tools/local-llm-vram-mini-pc-checker/?model=${encodeURIComponent(modelKey)}&q=${encodeURIComponent(quantKey)}&ctx=${ctxK}&kv=${encodeURIComponent(kvKey)}&from=ext`;
 }
 
 function renderApi() {
@@ -172,7 +172,7 @@ function renderApi() {
   }
 
   document.getElementById('a-link').href =
-    `https://nodebudget.dev/tools/claude-max-worth-it-calculator/?wk=${wk}&ctx=${ctxK}&mcp=${mcp}`;
+    `https://nodebudget.dev/tools/claude-max-worth-it-calculator/?wk=${wk}&ctx=${ctxK}&mcp=${mcp}&from=ext`;
 }
 
 function renderMcp() {
@@ -201,7 +201,7 @@ function renderMcp() {
   document.getElementById('m-note').textContent =
     `Naive MCP burns ~$${naiveMo}/mo in static schemas vs ~$${progMo}/mo + $8 VPS with Progressive Gateway (-${redPct}%).`;
   document.getElementById('m-link').href =
-    `https://nodebudget.dev/tools/mcp-token-overhead-calculator/?srv=${srv}&turns=${turns}&price=${price}`;
+    `https://nodebudget.dev/tools/mcp-token-overhead-calculator/?srv=${srv}&turns=${turns}&price=${price}&from=ext`;
 }
 
 initTabs();

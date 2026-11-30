@@ -1,7 +1,7 @@
 # Chrome Web Store Listing — NodeBudget: LLM API & Local VRAM Estimator
 
 > **Last Updated:** 2026-11-30
-> **Current Version:** 1.0.0
+> **Current Version:** 1.1.0
 > **Store Listing URL:** Pending initial upload
 > **Developer Account:** a895047059 / Yuanqiang Leng (hello@lyq705.com)
 
@@ -12,30 +12,31 @@
 ### Extension Name
 `NodeBudget: LLM API & Local VRAM Estimator`
 
-### Short Description (105 / 132 chars)
-Estimate Claude Max vs API costs, local LLM VRAM fit, and MCP schema token overhead offline in one click.
+### Short Description (122 / 132 chars)
+Estimate local LLM VRAM fit on Hugging Face & Ollama model pages, plus offline Claude Max vs API and MCP schema cost math.
 
 ### Detailed Description
-Estimate local LLM memory requirements, compare coding-agent subscription vs API costs, and audit Model Context Protocol (MCP) tool-schema overhead instantly from your browser toolbar—100% offline.
+Check whether any open-weight LLM fits on your Mac mini M4 Pro, AMD Strix Halo, or cloud GPU directly while browsing Hugging Face and Ollama model pages—plus estimate coding-agent API vs subscription costs and MCP tool-schema overhead offline from your browser toolbar.
 
 FEATURES
-• Local LLM VRAM & Mini PC Fit Checker — Select 7B to 235B dense or Mixture-of-Experts models, quantization (Q4_K_M, Q6_K, Q8_0, FP16), context length (4k–128k), and KV-cache precision to check exact VRAM requirements and Pass/Swap/OOM status across Mac mini M4 Pro (48 GB), AMD Strix Halo (128 GB), Mac Studio M4 Max (128 GB), DGX Spark (128 GB), and cloud RTX 5090 / L40S GPUs.
-• Claude Max ($100/$200) vs API & Local Estimator — Adjust weekly coding hours, average repository context size, and attached MCP servers to compare monthly outlay across Claude Max 5x, Claude Max 20x, raw pay-as-you-go API, LiteLLM + Progressive MCP VPS routing, per-second GPU rentals, and local workstations.
-• MCP Tool-Schema Tax Auditor — Calculate how many static JSON schema tokens your attached MCP servers inject on every prompt turn and estimate payback days for a Progressive MCP Gateway.
-• Deep-Link Handoff — Jump directly to the full pre-filled interactive charts, Ollama flags, and Docker Compose templates on nodebudget.dev when you want detailed 24-month break-even breakdowns.
+• In-Page VRAM & Cloud GPU Decision Bar (Hugging Face & Ollama Only) — Automatically detects the model size (7B to 671B dense and Mixture-of-Experts models) and quantization (Q4_K_M, Q6_K, FP8, Q8_0, BF16) on Hugging Face model pages and Ollama library pages, displaying a compact, dismissible VRAM bar right below the model header with 32k Q8 KV-cache memory requirements, Mac mini M4 Pro (48 GB) and AMD Strix Halo (128 GB) Pass/Tight/OOM verdicts, and cloud GPU hourly cost tiers. On Hugging Face model pages, it optionally reads the repository's public config.json to calculate exact KV-cache memory per 1k tokens, falling back silently when unavailable. Works cleanly without affecting host page styles.
+• Offline Local LLM VRAM & Mini PC Fit Checker (Popup) — Compare 7B to 235B dense and MoE models across quantization, context length (4k–128k), and KV-cache precision for Mac mini M4 Pro (48 GB), AMD Strix Halo (128 GB), Mac Studio M4 Max (128 GB), DGX Spark (128 GB), and cloud RTX 5090 / L40S GPUs.
+• Offline Claude Max ($100/$200) vs API & Local Estimator (Popup) — Adjust weekly coding hours, repository context size, and attached MCP servers to compare monthly outlay across Claude Max 5×, Claude Max 20×, raw pay-as-you-go API, LiteLLM + Progressive MCP VPS routing, on-demand GPU rentals, and local workstations.
+• Offline MCP Tool-Schema Tax Auditor (Popup) — Measure how many static JSON schema tokens attached MCP servers inject on every prompt turn and estimate payback days for a Progressive MCP Gateway.
+• One-Click Calculator Handoff — Open the full interactive 24-month break-even charts, hardware matrices, and Ollama launch flags on nodebudget.dev pre-filled with the current model parameters.
 
 HOW TO USE
-1. Click the NodeBudget icon in your browser toolbar.
-2. Switch between VRAM Fit, Max vs API, and MCP Tax tabs.
-3. Adjust the dropdowns or sliders to see instant offline calculations.
+1. Browse any model page on huggingface.co or ollama.com/library/* to see the dismissible NodeBudget VRAM bar right below the model header (switch quantization inline or click × to dismiss).
+2. Click the NodeBudget toolbar icon anytime to run offline VRAM Fit, Max vs API, and MCP Tax calculations on any tab.
+3. Click "Full Break-Even & Ollama Flags →" to open detailed interactive charts on nodebudget.dev.
 
 PRIVACY
-This extension requests zero browser permissions, runs all formulas completely locally on your device, collects zero personal or browsing data, and makes zero background network requests.
+This extension requests zero browser permissions, runs ONLY on Hugging Face model pages and Ollama library pages (never on shopping, affiliate, or any other websites), collects zero personal or browsing data, stores zero cookies or tracking identifiers, and makes zero background or third-party telemetry requests.
 
 SUPPORT
 Questions, benchmark corrections, or bug reports: hello@lyq705.com or https://nodebudget.dev/about/
 
-Version 1.0.0 — Initial release with Local LLM VRAM Fit, Claude Max vs API & Local estimator, and MCP Schema Tax calculator.
+Version 1.1.0 — Added compact, dismissible in-page VRAM & Cloud GPU Decision Bar exclusively on Hugging Face model pages and Ollama library pages with exact Hugging Face config.json KV-cache calculation.
 
 ### Category
 Developer Tools
@@ -46,12 +47,18 @@ English (United States)
 ---
 
 ## Single Purpose Statement (Dashboard Compliance)
-Calculates local LLM VRAM fit, coding-agent API vs subscription costs, and MCP schema token overhead offline inside a browser popup.
+Estimates local LLM VRAM fit, cloud GPU hourly cost tiers, coding-agent API vs subscription break-even, and MCP tool-schema token overhead via an offline toolbar popup and a compact decision bar exclusively on Hugging Face and Ollama model pages.
 
 ---
 
 ## Permissions Justification
-None — `manifest.json` requests zero browser permissions and zero host permissions.
+
+- **Browser `permissions`:** None (`permissions` is omitted from `manifest.json`; no `tabs`, `cookies`, `storage`, `scripting`, or `webRequest`).
+- **`host_permissions`:** None (`host_permissions` is omitted from `manifest.json`).
+- **Content Script Site Access (`content_scripts.matches` — strictly scoped to 2 developer model registries):**
+  1. `https://huggingface.co/*`: Displays a compact, dismissible VRAM & hardware-fit decision bar strictly on Hugging Face model pages (automatically skips `/spaces/*`, `/datasets/*`, `/docs/*`, `/settings/*`, `/login`, organization profile pages, raw file views, and root `/`). Reads only the current model title/badges on the page and optionally fetches the current repository's same-origin `config.json` (credentials omitted, 3-second timeout, silent fallback) to calculate exact KV-cache memory from transformer layer and head counts.
+  2. `https://ollama.com/library/*`: Displays the same compact, dismissible VRAM & hardware-fit decision bar on Ollama library model pages using only the visible model slug, tag, and parameter badges on the page.
+  - **Strict scope boundary:** Never runs on e-commerce, hosting, cloud billing, or any other third-party domains. Zero `<all_urls>`.
 
 ---
 
@@ -59,6 +66,11 @@ None — `manifest.json` requests zero browser permissions and zero host permiss
 
 - **Does this extension collect or use user data?** No
 - **Privacy Policy URL:** https://nodebudget.dev/privacy/
+- **Data Handling Summary:**
+  - Zero personal, browsing, or account data is collected, stored, or transmitted off-device.
+  - All VRAM, hardware-fit, API cost, and MCP schema math runs locally inside the browser.
+  - On Hugging Face model pages, the optional `config.json` read is strictly same-origin to `https://huggingface.co` with credentials omitted and is discarded in memory after computing KV-cache size.
+  - Clicking an outbound calculator button opens `https://nodebudget.dev/tools/...` in a new tab with only non-PII numeric model parameters (e.g., model class, quantization, context length).
 - **Checkboxes (All Unchecked):** Personally identifiable information, Health, Financial, Authentication, Personal communications, Location, Web history, User activity, Website content.
 - **Certifications (All 3 Checked):**
   - I do not sell or transfer user data to third parties.
@@ -73,10 +85,11 @@ None — `manifest.json` requests zero browser permissions and zero host permiss
 |---|---|---|---|
 | Store Icon | 128×128 PNG | `icons/icon-128.png` | Ready |
 | Toolbar Icons | 16×16, 48×48 PNG | `icons/icon-16.png`, `icons/icon-48.png` | Ready |
-| Screenshot 1 (VRAM Fit) | 1280×800 PNG | `store-assets/screenshot-1-vram.png` | Ready |
-| Screenshot 2 (Max vs API & MCP) | 1280×800 PNG | `store-assets/screenshot-2-api-mcp.png` | Ready |
+| Screenshot 1 (Popup VRAM Fit) | 1280×800 PNG | `store-assets/screenshot-1-vram.png` | Ready |
+| Screenshot 2 (Popup Max vs API & MCP) | 1280×800 PNG | `store-assets/screenshot-2-api-mcp.png` | Ready |
+| Screenshot 3 (HF Model Page Overlay) | 1280×800 PNG | `store-assets/screenshot-3-hf-overlay.png` | Ready |
 | Small Promo Tile | 440×280 PNG | `store-assets/promo-440x280.png` | Ready |
-| Release ZIP | Clean MV3 bundle | `dist/nodebudget-chrome-extension-v1.0.0.zip` | Ready |
+| Release ZIP | Clean MV3 bundle | `dist/nodebudget-chrome-extension-v1.1.0.zip` | Ready |
 
 ---
 
@@ -84,4 +97,5 @@ None — `manifest.json` requests zero browser permissions and zero host permiss
 
 | Version | Date | Summary |
 |---|---|---|
+| 1.1.0 | 2026-11-30 | Added isolated, dismissible in-page VRAM & Cloud GPU Decision Bar exclusively on Hugging Face model pages (`https://huggingface.co/*`) and Ollama library pages (`https://ollama.com/library/*`), with exact same-origin `config.json` KV-cache math, inline quantization switch, and pre-filled A-layer deep-links to `nodebudget.dev`. |
 | 1.0.0 | 2026-11-30 | Initial release: offline VRAM Fit, Claude Max vs API/Local, and MCP Schema Tax popup calculator (zero permissions). |

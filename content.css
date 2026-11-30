@@ -1,0 +1,23 @@
+/* NodeBudget MV3 Content Script Host Layout
+ * Strictly scoped to the isolated Shadow DOM host element — zero host-page overrides.
+ */
+#nodebudget-vram-bar-host {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  contain: layout style;
+  position: relative;
+  z-index: 20;
+}
+
+#nodebudget-vram-bar-host[data-nb-site="huggingface"] {
+  max-width: 1408px;
+  margin: 10px auto 12px;
+  padding: 0 16px;
+}
+
+#nodebudget-vram-bar-host[data-nb-site="ollama"] {
+  max-width: 1024px;
+  margin: 12px auto 14px;
+  padding: 0;
+}
