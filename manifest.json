@@ -1,16 +1,19 @@
 {
   "manifest_version": 3,
-  "name": "NodeBudget: LLM API & Local VRAM Estimator",
-  "version": "1.1.0",
-  "description": "Estimate local LLM VRAM fit on Hugging Face & Ollama model pages, plus offline Claude Max vs API and MCP schema cost math.",
-  "homepage_url": "https://nodebudget.dev/tools/llm-api-vs-local-vs-gpu/",
+  "name": "Local LLM VRAM & GGUF Fit Checker",
+  "version": "2.0.0",
+  "description": "Check GGUF VRAM fit & tok/s on Hugging Face & Ollama for your GPU/Mac. Real GGUF headers, /tree/main badges & 1-click CLI flags.",
+  "homepage_url": "https://nodebudget.dev/tools/local-llm-vram-mini-pc-checker/",
+  "permissions": [
+    "storage"
+  ],
   "icons": {
     "16": "icons/icon-16.png",
     "48": "icons/icon-48.png",
     "128": "icons/icon-128.png"
   },
   "action": {
-    "default_title": "NodeBudget LLM & VRAM Estimator",
+    "default_title": "Local LLM VRAM & GGUF Fit Checker",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon-16.png",

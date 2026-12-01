@@ -1,17 +1,8 @@
-// In-page Shadow DOM VRAM & Cloud GPU Decision Bar controller for Hugging Face & Ollama.
-// Pure DOM node construction (document.createElement + textContent) — zero HTML string injection, zero dynamic code eval, zero telemetry.
-// Expects parsePageRoute, extractModelSpec, computeExactKvMbPer1k, estimateModelVram, SHADOW_CSS, getShadowSheet in scope.
+// In-page Shadow DOM Decision Bar & HF /tree/main lifecycle controller for Hugging Face & Ollama.
+// Coordinates page signals, HF GGUF Range inspection, persistent "My Rig" storage sync, and SPA navigation.
 
 const HOST_ID = 'nodebudget-vram-bar-host';
-const CONFIG_TIMEOUT_MS = 3000;
 const dismissedRoutes = new Set();
-
-function el(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined && text !== null) node.textContent = String(text);
-  return node;
-}
 
 function collectPageSignals(route) {
   const h1 = document.querySelector('main h1') || document.querySelector('h1');
@@ -21,8 +12,7 @@ function collectPageSignals(route) {
   if (route.site === 'huggingface') {
     const header = h1 ? h1.closest('header') : document.querySelector('main header');
     if (header) {
-      const nodes = header.querySelectorAll('a, span, button');
-      for (const n of nodes) {
+      for (const n of header.querySelectorAll('a, span, button')) {
         if (n.children.length > 1) continue;
         const txt = (n.textContent || '').replace(/\s+/g, ' ').trim();
         if (!txt || txt.length > 48) continue;
@@ -33,8 +23,7 @@ function collectPageSignals(route) {
     }
     const aside = document.querySelector('aside');
     if (aside) {
-      const nodes = aside.querySelectorAll('span, div, a');
-      for (const n of nodes) {
+      for (const n of aside.querySelectorAll('span, div, a')) {
         if (n.children.length > 1) continue;
         const txt = (n.textContent || '').replace(/\s+/g, ' ').trim();
         if (!txt || txt.length > 48) continue;
@@ -44,50 +33,57 @@ function collectPageSignals(route) {
       }
     }
   } else if (route.site === 'ollama') {
-    const scope = document.querySelector('main') || document.body;
+    const scope = document.querySelector('main')
+      || document.querySelector('body > div[class*="max-w-"]')
+      || document.body;
     const nodes = scope ? scope.querySelectorAll('a, span, button, code') : [];
+    const smallTags = [];
     for (const n of nodes) {
       if (n.children.length > 1) continue;
       const txt = (n.textContent || '').replace(/\s+/g, ' ').trim();
       if (!txt || txt.length > 40) continue;
-      if (/\b\d+(?:\.\d+)?b\b/i.test(txt) || /\b(q4_k_m|q8_0|fp16|bf16|moe)\b/i.test(txt)) {
+      const m = txt.match(/\b(\d+(?:\.\d+)?)b\b/i);
+      if (m) {
+        const val = Number(m[1]);
+        if (val >= 7) badgeChunks.push(txt);
+        else smallTags.push(txt);
+        if (badgeChunks.length + smallTags.length >= 14) break;
+      } else if (/\b(q4_k_m|q8_0|fp16|bf16|moe)\b/i.test(txt)) {
         badgeChunks.push(txt);
-        if (badgeChunks.length >= 12) break;
       }
     }
+    badgeChunks.push(...smallTags);
   }
 
-  return {
-    slug: route.modelSlug,
-    tag: route.tag || '',
-    title: titleText,
-    badgesText: badgeChunks.join(' '),
-  };
+  return { slug: route.modelSlug, tag: route.tag || '', title: titleText, badgesText: badgeChunks.join(' ') };
 }
 
 function findInsertionAnchor(route) {
   if (route.site === 'huggingface') {
     const h1 = document.querySelector('main h1') || document.querySelector('h1');
     const modelHeader = h1 ? h1.closest('header') : null;
-    if (modelHeader && modelHeader.parentNode) {
-      return { parent: modelHeader.parentNode, afterNode: modelHeader };
-    }
+    if (modelHeader && modelHeader.parentNode) return { parent: modelHeader.parentNode, afterNode: modelHeader };
     const main = document.querySelector('main');
     if (main) return { parent: main, afterNode: null };
   }
-
   if (route.site === 'ollama') {
     const main = document.querySelector('main');
     const h1 = main ? main.querySelector('h1') : document.querySelector('h1');
     if (h1) {
-      const headerSection = h1.closest('header') || h1.closest('section') || h1.parentElement;
-      if (headerSection && headerSection.parentNode) {
-        return { parent: headerSection.parentNode, afterNode: headerSection };
-      }
+      const sec = h1.closest('header') || h1.closest('section') || h1.parentElement;
+      if (sec && sec.parentNode) return { parent: sec.parentNode, afterNode: sec };
     }
     if (main) return { parent: main, afterNode: null };
+    const container = document.querySelector('body > div[class*="max-w-"]')
+      || document.querySelector('body > div');
+    if (container) {
+      const firstBlock = container.firstElementChild;
+      if (firstBlock && firstBlock.parentNode === container) {
+        return { parent: container, afterNode: firstBlock };
+      }
+      return { parent: container, afterNode: null };
+    }
   }
-
   return null;
 }
 
@@ -98,260 +94,94 @@ function detectHostTheme(mediaQuery) {
   return mediaQuery && mediaQuery.matches ? 'dark' : 'light';
 }
 
-async function fetchSameOriginHfConfig(configUrl) {
-  if (!configUrl) return null;
-  let parsed;
-  try {
-    parsed = new URL(configUrl);
-  } catch {
-    return null;
-  }
-  if (parsed.origin !== window.location.origin || parsed.hostname !== 'huggingface.co') {
-    return null;
-  }
-
-  const controller = new AbortController();
-  const timerId = window.setTimeout(() => controller.abort(), CONFIG_TIMEOUT_MS);
-  try {
-    const res = await fetch(parsed.toString(), {
-      method: 'GET',
-      credentials: 'omit',
-      cache: 'force-cache',
-      headers: { Accept: 'application/json' },
-      signal: controller.signal,
-    });
-    if (!res.ok) return null;
-    const json = await res.json();
-    return computeExactKvMbPer1k(json);
-  } catch {
-    return null;
-  } finally {
-    window.clearTimeout(timerId);
-  }
-}
-
 let activeCleanup = null;
 let renderRunId = 0;
 
-function removeExistingBar() {
+function removeExistingUi() {
   if (typeof activeCleanup === 'function') {
     activeCleanup();
     activeCleanup = null;
   }
   const existing = document.getElementById(HOST_ID);
   if (existing) existing.remove();
+  clearTreeBadges();
 }
 
-function buildBarDom(shadowRoot, state, onQuantChange, onDismiss) {
-  shadowRoot.textContent = '';
+function buildStateSummary(state) {
+  const rig = resolveRig(state.prefs);
+  state.rig = rig;
 
-  const sheet = getShadowSheet();
-  if (sheet && 'adoptedStyleSheets' in shadowRoot) {
-    shadowRoot.adoptedStyleSheets = [sheet];
+  const modelGroups = state.repoData?.modelGroups || [];
+  let quantChoices;
+  let selectedGroup = null;
+  if (modelGroups.length > 0) {
+    quantChoices = modelGroups.map((g) => ({
+      id: g.id,
+      quant: g.quant,
+      label: `${g.quant} (${(g.totalBytes / GIB).toFixed(1)}G)`,
+      totalBytes: g.totalBytes,
+    }));
+    selectedGroup = modelGroups.find((g) => g.id === state.selectedQuant)
+      || modelGroups.find((g) => g.quant === 'Q4_K_M')
+      || modelGroups[0];
+    state.selectedQuant = selectedGroup.id;
   } else {
-    const styleEl = document.createElement('style');
-    styleEl.textContent = SHADOW_CSS;
-    shadowRoot.append(styleEl);
-  }
-
-  const est = state.estimate;
-  const bar = el('aside', 'nb-bar');
-  bar.setAttribute('role', 'region');
-  bar.setAttribute('aria-label', 'NodeBudget VRAM and Cloud GPU Estimator');
-
-  const left = el('div', 'nb-group');
-  const brand = el('span', 'nb-brand');
-  const mark = el('span', 'nb-mark', 'NB');
-  mark.setAttribute('aria-hidden', 'true');
-  brand.append(mark, el('span', '', 'NodeBudget'));
-  left.append(brand, el('span', 'nb-tag', est.displayLabel));
-
-  const quantSelect = el('select', 'nb-quant-select');
-  quantSelect.setAttribute('aria-label', 'Quantization precision');
-  const quantChoices = [
-    { key: 'q4_k_m', label: 'Q4_K_M' },
-    { key: 'q6_k', label: 'Q6_K' },
-    { key: 'fp8', label: 'FP8' },
-    { key: 'q8_0', label: 'Q8_0' },
-    { key: 'fp16', label: 'BF16' },
-  ];
-  for (const choice of quantChoices) {
-    const opt = document.createElement('option');
-    opt.value = choice.key;
-    opt.textContent = choice.label;
-    if (choice.key === est.quantKey || (est.quantKey === 'q5_k_m' && choice.key === 'q4_k_m')) {
-      opt.selected = true;
+    const defaults = ['Q4_K_M', 'Q5_K_M', 'Q6_K', 'Q8_0', 'FP16'];
+    const det = state.repoData?.archSpec?.configQuant || state.spec.quant;
+    if (det && !defaults.includes(det)) defaults.unshift(det);
+    quantChoices = defaults.map((q) => ({ id: q, quant: q, label: q, totalBytes: 0 }));
+    if (!state.selectedQuant || !defaults.includes(state.selectedQuant)) {
+      state.selectedQuant = state.spec.quantDetected ? state.spec.quant : (det || 'Q4_K_M');
     }
-    quantSelect.append(opt);
-  }
-  quantSelect.addEventListener('change', () => onQuantChange(quantSelect.value));
-  left.append(quantSelect);
-
-  if (est.kvSource === 'config.json') {
-    const kvBadge = el('span', 'nb-tag nb-tag-exact', 'Exact KV');
-    const attn = est.attentionType ? `${est.attentionType} · ` : '';
-    kvBadge.setAttribute(
-      'title',
-      `Exact KV from config.json (${attn}${est.kvMbPer1kFp16} MiB/1k FP16, ${est.kvMbPer1kQ8} MiB/1k Q8)`,
-    );
-    left.append(kvBadge);
   }
 
-  const metrics = el('div', 'nb-metrics');
-  const kvNote = est.kvSource === 'config.json' ? 'exact config.json KV' : 'estimated KV';
+  const baseParamsB = state.repoData?.paramsBFromApi || state.spec.paramsB;
+  const archSpec = state.repoData?.archSpec || estimateFallbackArch(baseParamsB, state.spec.isMoE, state.spec.activeB);
+  state.activeArch = { ...archSpec, paramsB: baseParamsB };
 
-  const vramItem = el('span', 'nb-item');
-  vramItem.setAttribute(
-    'title',
-    `Weights: ${est.weightsGb} GB + 32k Q8 KV: ${est.kvGb} GB + Runtime: ${est.overheadGb} GB (${kvNote})`,
-  );
-  vramItem.append(
-    el('span', 'nb-lbl', `Est. VRAM (${est.ctxK}k Q8 KV):`),
-    el('strong', 'nb-val', `${est.totalGb.toFixed(1)} GB`),
-  );
+  const selectedQuantName = selectedGroup ? selectedGroup.quant : state.selectedQuant;
+  const totalBytes = selectedGroup
+    ? selectedGroup.totalBytes
+    : (selectedQuantName === 'FP16' || selectedQuantName === 'BF16' ? (state.repoData?.safetensorsTotalBytes || 0) : 0);
 
-  const m4Item = el('span', 'nb-item');
-  m4Item.setAttribute('title', `Apple Mac mini M4 Pro 48 GB (~37 GB usable · headroom ${est.m4Pro48.headroomGb >= 0 ? '+' : ''}${est.m4Pro48.headroomGb} GB)`);
-  m4Item.append(
-    el('span', 'nb-lbl', 'M4 Pro 48G:'),
-    el('span', `nb-pill nb-pill-${est.m4Pro48.tone}`, est.m4Pro48.status),
+  const fit = computeFit(
+    { ...state.activeArch, totalBytes, quant: selectedQuantName },
+    rig,
+    { ctx: state.prefs.ctx, kvQuant: state.prefs.kvQuant },
   );
 
-  const strixItem = el('span', 'nb-item');
-  strixItem.setAttribute('title', `AMD Strix Halo 128 GB (~96 GB usable · headroom ${est.strixHalo128.headroomGb >= 0 ? '+' : ''}${est.strixHalo128.headroomGb} GB)`);
-  strixItem.append(
-    el('span', 'nb-lbl', 'Strix Halo 128G:'),
-    el('span', `nb-pill nb-pill-${est.strixHalo128.tone}`, est.strixHalo128.status),
-  );
+  const bestFit = modelGroups.length > 1
+    ? findBestFitQuant(modelGroups, state.activeArch, rig, { ctx: state.prefs.ctx, kvQuant: state.prefs.kvQuant })
+    : null;
 
-  const cloudItem = el('span', 'nb-item');
-  cloudItem.append(
-    el('span', 'nb-lbl', `${est.cloudGpu.label}:`),
-    el('strong', 'nb-val', est.cloudGpu.priceText),
-  );
-
-  metrics.append(
-    vramItem,
-    el('span', 'nb-sep', '|'),
-    m4Item,
-    el('span', 'nb-sep', '|'),
-    strixItem,
-    el('span', 'nb-sep', '|'),
-    cloudItem,
-  );
-
-  const actions = el('div', 'nb-actions');
-  const breakEvenLink = el('a', 'nb-link-sub', 'Cloud vs Local ↗');
-  breakEvenLink.href = est.urls.breakEvenUrl;
-  breakEvenLink.target = '_blank';
-  breakEvenLink.rel = 'noopener noreferrer';
-
-  const ctaLink = el('a', 'nb-cta', 'Full Break-Even & Ollama Flags →');
-  ctaLink.href = est.urls.vramCheckerUrl;
-  ctaLink.target = '_blank';
-  ctaLink.rel = 'noopener noreferrer';
-
-  const closeBtn = el('button', 'nb-close', '×');
-  closeBtn.type = 'button';
-  closeBtn.setAttribute('aria-label', 'Dismiss NodeBudget VRAM bar');
-  closeBtn.setAttribute('title', 'Dismiss for this page');
-  closeBtn.addEventListener('click', onDismiss);
-
-  actions.append(breakEvenLink, ctaLink, closeBtn);
-  bar.append(left, metrics, actions);
-  shadowRoot.append(bar);
-}
-
-async function mountForCurrentPage() {
-  const runId = ++renderRunId;
-  const route = parsePageRoute(window.location.href);
-
-  if (!route.eligible || dismissedRoutes.has(route.routeKey)) {
-    removeExistingBar();
-    return;
-  }
-
-  const signals = collectPageSignals(route);
-  const spec = extractModelSpec(signals);
-  if (!spec) {
-    removeExistingBar();
-    return;
-  }
-
-  const anchor = findInsertionAnchor(route);
-  if (!anchor) return;
-
-  const state = {
-    route,
-    spec,
-    exactKv: null,
-    quantOverride: null,
-    estimate: estimateModelVram(spec, { ctxK: 32, kvQuant: 'q8_0' }),
-  };
-  if (!state.estimate) return;
-
-  removeExistingBar();
-
-  const host = document.createElement('div');
-  host.id = HOST_ID;
-  host.setAttribute('data-nb-site', route.site);
-
-  const mediaQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
-  const syncTheme = () => host.setAttribute('data-theme', detectHostTheme(mediaQuery));
-  syncTheme();
-
-  const onMediaChange = () => syncTheme();
-  if (mediaQuery && mediaQuery.addEventListener) {
-    mediaQuery.addEventListener('change', onMediaChange);
-  }
-
-  const themeObserver = new MutationObserver(() => syncTheme());
-  themeObserver.observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: ['class', 'data-theme'],
+  const cmds = buildLaunchCommands({
+    site: state.route.site,
+    repoSlug: state.route.modelSlug,
+    quant: selectedQuantName,
+    fit,
+    ollamaTag: state.route.site === 'ollama' ? state.route.modelSlug : '',
   });
 
-  activeCleanup = () => {
-    themeObserver.disconnect();
-    if (mediaQuery && mediaQuery.removeEventListener) {
-      mediaQuery.removeEventListener('change', onMediaChange);
-    }
-  };
+  const urls = buildNodeBudgetUrls(
+    { paramsB: baseParamsB, isMoE: Boolean(state.spec.isMoE || fit.isMoE), quant: selectedQuantName },
+    fit,
+  );
 
-  const shadowRoot = host.attachShadow({ mode: 'open', delegatesFocus: true });
+  state.quantChoices = quantChoices;
+  state.fit = fit;
+  state.bestFit = bestFit;
+  state.cmds = cmds;
+  state.urls = urls;
+  state.sourceLabel = archSpec.source === 'gguf'
+    ? `GGUF · ${archSpec.arch}`
+    : (archSpec.source === 'config.json' ? `config.json · ${fit.attentionType}` : null);
+  state.displayLabel = archSpec.sizeLabel || state.spec.displayLabel;
+}
 
-  const rerender = () => {
-    state.estimate = estimateModelVram(state.spec, {
-      exactKv: state.exactKv,
-      quantOverride: state.quantOverride,
-      ctxK: 32,
-      kvQuant: 'q8_0',
-    });
-    if (!state.estimate) return;
-    window.requestAnimationFrame(() => {
-      if (runId !== renderRunId || !host.isConnected) return;
-      buildBarDom(shadowRoot, state, handleQuantChange, handleDismiss);
-    });
-  };
-
-  const handleQuantChange = (nextQuant) => {
-    state.quantOverride = nextQuant;
-    rerender();
-  };
-
-  const handleDismiss = () => {
-    dismissedRoutes.add(route.routeKey);
-    removeExistingBar();
-  };
-
-  buildBarDom(shadowRoot, state, handleQuantChange, handleDismiss);
-
+async function insertHostEl(anchor, host, runId) {
   await new Promise((resolve) => {
     window.requestAnimationFrame(() => {
-      if (runId !== renderRunId) {
-        resolve();
-        return;
-      }
+      if (runId !== renderRunId) { resolve(); return; }
       if (anchor.afterNode && anchor.afterNode.parentNode === anchor.parent) {
         anchor.afterNode.insertAdjacentElement('afterend', host);
       } else {
@@ -360,11 +190,148 @@ async function mountForCurrentPage() {
       resolve();
     });
   });
+}
 
-  if (route.site === 'huggingface' && route.configUrl) {
-    const exactKv = await fetchSameOriginHfConfig(route.configUrl);
-    if (runId !== renderRunId || !exactKv || !host.isConnected) return;
-    state.exactKv = exactKv;
+async function mountForCurrentPage() {
+  const runId = ++renderRunId;
+  const route = parsePageRoute(window.location.href);
+  if (!route.eligible || dismissedRoutes.has(route.routeKey)) {
+    removeExistingUi();
+    return;
+  }
+
+  const signals = collectPageSignals(route);
+  const spec = extractModelSpec(signals);
+  if (!spec && !route.isTreePage) {
+    removeExistingUi();
+    return;
+  }
+
+  const anchor = findInsertionAnchor(route);
+  if (!anchor) return;
+
+  const prefs = await loadUserPrefs();
+  if (runId !== renderRunId) return;
+
+  const state = {
+    route,
+    spec: spec || { paramsB: 8, activeB: 8, isMoE: false, quant: 'Q4_K_M', quantDetected: false, displayLabel: route.repo },
+    prefs,
+    repoData: null,
+    selectedQuant: null,
+  };
+  buildStateSummary(state);
+  removeExistingUi();
+
+  const host = document.createElement('div');
+  host.id = HOST_ID;
+  host.setAttribute('data-nb-site', route.site);
+
+  const mediaQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  let currentTheme = detectHostTheme(mediaQuery);
+  const syncTheme = () => {
+    currentTheme = detectHostTheme(mediaQuery);
+    host.setAttribute('data-theme', currentTheme);
+    syncTreeBadgesTheme(currentTheme);
+  };
+  syncTheme();
+
+  const onMediaChange = () => syncTheme();
+  if (mediaQuery && mediaQuery.addEventListener) mediaQuery.addEventListener('change', onMediaChange);
+
+  const themeObserver = new MutationObserver(() => syncTheme());
+  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme'] });
+
+  let treeObserver = null;
+  let treeTimer = null;
+  const shadowRoot = host.attachShadow({ mode: 'open', delegatesFocus: true });
+
+  const rerender = () => {
+    buildStateSummary(state);
+    window.requestAnimationFrame(() => {
+      if (runId !== renderRunId || !host.isConnected) return;
+      buildBarDom(shadowRoot, state, handlers);
+      if (state.route.isTreePage && state.repoData?.modelGroups?.length > 0) {
+        renderTreeBadges(state, currentTheme);
+      }
+    });
+  };
+
+  const handlers = {
+    onRigChange: async (nextRigId) => {
+      state.prefs = await saveUserPrefs({ rigId: nextRigId });
+      rerender();
+    },
+    onQuantChange: (nextQuant) => {
+      state.selectedQuant = nextQuant;
+      rerender();
+    },
+    onCtxChange: async (nextCtx) => {
+      state.prefs = await saveUserPrefs({ ctx: nextCtx });
+      rerender();
+    },
+    onKvChange: async (nextKv) => {
+      state.prefs = await saveUserPrefs({ kvQuant: nextKv });
+      rerender();
+    },
+    onDismiss: () => {
+      dismissedRoutes.add(route.routeKey);
+      removeExistingUi();
+    },
+  };
+
+  const unsubPrefs = subscribeUserPrefs((nextPrefs) => {
+    if (runId !== renderRunId || !host.isConnected) return;
+    state.prefs = nextPrefs;
+    rerender();
+  });
+
+  if (route.site === 'huggingface' && route.isTreePage) {
+    const mainEl = document.querySelector('main') || document.body;
+    if (mainEl) {
+      treeObserver = new MutationObserver((mutations) => {
+        if (!state.repoData?.modelGroups?.length) return;
+        const onlySelf = mutations.every((m) => {
+          const nodes = [...(m.addedNodes || []), ...(m.removedNodes || [])];
+          return nodes.length > 0 && nodes.every((n) => n?.className === BADGE_HOST_CLASS || n?.id === HOST_ID);
+        });
+        if (onlySelf) return;
+        if (treeTimer !== null) window.clearTimeout(treeTimer);
+        treeTimer = window.setTimeout(() => {
+          treeTimer = null;
+          if (runId === renderRunId && host.isConnected) renderTreeBadges(state, currentTheme);
+        }, 160);
+      });
+      treeObserver.observe(mainEl, { childList: true, subtree: true });
+    }
+  }
+
+  activeCleanup = () => {
+    themeObserver.disconnect();
+    if (treeObserver) treeObserver.disconnect();
+    if (treeTimer !== null) window.clearTimeout(treeTimer);
+    unsubPrefs();
+    if (mediaQuery && mediaQuery.removeEventListener) mediaQuery.removeEventListener('change', onMediaChange);
+  };
+
+  if (spec) {
+    buildBarDom(shadowRoot, state, handlers);
+    await insertHostEl(anchor, host, runId);
+  }
+
+  if (route.site === 'huggingface') {
+    const repoData = await inspectHfRepo(route.owner, route.repo, fetch, route.revision);
+    if (runId !== renderRunId) return;
+    if (!spec && !(repoData?.archSpec || repoData?.modelGroups?.length > 0)) {
+      removeExistingUi();
+      return;
+    }
+    state.repoData = repoData;
+    if (!host.isConnected) {
+      buildStateSummary(state);
+      buildBarDom(shadowRoot, state, handlers);
+      await insertHostEl(anchor, host, runId);
+    }
     rerender();
   }
 }
@@ -372,7 +339,6 @@ async function mountForCurrentPage() {
 function initExtensionOverlay() {
   let lastHref = window.location.href;
   let navTimer = null;
-
   const scheduleCheck = () => {
     if (navTimer !== null) window.clearTimeout(navTimer);
     navTimer = window.setTimeout(() => {
@@ -390,6 +356,7 @@ function initExtensionOverlay() {
   if (window.navigation && typeof window.navigation.addEventListener === 'function') {
     window.navigation.addEventListener('navigatesuccess', scheduleCheck);
   } else {
+    document.addEventListener('click', () => { window.setTimeout(scheduleCheck, 80); }, true);
     const titleEl = document.querySelector('head > title') || document.head;
     if (titleEl) {
       const navObserver = new MutationObserver(() => {

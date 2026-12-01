@@ -4,157 +4,164 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
-  <title>NodeBudget Estimator</title>
+  <title>Local LLM VRAM &amp; GGUF Fit Checker</title>
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
   <header class="hdr">
     <div class="brand-row">
-      <img src="icons/icon-48.png" alt="" width="24" height="24" aria-hidden="true">
+      <img src="icons/icon-48.png" alt="" width="26" height="26" aria-hidden="true">
       <div>
-        <h1>NodeBudget Estimator</h1>
-        <p class="sub">Offline LLM API, VRAM &amp; MCP cost math</p>
+        <h1>Local LLM VRAM &amp; GGUF Fit</h1>
+        <p class="sub">My Rig · Live HF &amp; Ollama sync</p>
       </div>
     </div>
-    <span class="badge">100% Offline</span>
+    <span class="badge">v2.0</span>
   </header>
 
-  <nav class="tabs" role="tablist" aria-label="Calculator modes">
-    <button type="button" class="tab is-active" role="tab" aria-selected="true" data-tab="vram">VRAM Fit</button>
-    <button type="button" class="tab" role="tab" aria-selected="false" data-tab="api">Max vs API</button>
-    <button type="button" class="tab" role="tab" aria-selected="false" data-tab="mcp">MCP Tax</button>
-  </nav>
-
   <main class="main">
-    <!-- TAB 1: LOCAL LLM VRAM FIT -->
-    <section class="pane is-active" id="pane-vram" role="tabpanel">
-      <div class="field">
-        <label for="v-model">Open-Weight Model</label>
-        <select id="v-model">
-          <option value="qwen_7b">7B–8B Dense (Llama / Qwen)</option>
-          <option value="qwen_14b">14B Dense (Qwen / DeepSeek)</option>
-          <option value="qwen_30b_moe">30B-A3B Coding MoE</option>
-          <option value="qwen_32b">32B Dense Coder</option>
-          <option value="llama_70b">70B Dense (Llama 3.3 / Qwen 72B)</option>
-          <option value="moe_122b" selected>122B Coding MoE (~11.5B Active)</option>
-          <option value="moe_235b">235B Flagship MoE (~22B Active)</option>
-        </select>
+    <section class="card" aria-labelledby="rig-heading">
+      <div class="card-head">
+        <h2 id="rig-heading">My Rig</h2>
+        <span class="rig-meta" id="rig-meta">22.6 GiB usable · 1008 GB/s</span>
       </div>
+
+      <div class="field">
+        <label for="rig-select">Hardware Profile</label>
+        <select id="rig-select"></select>
+      </div>
+
+      <div class="webgpu-hint" id="webgpu-hint" hidden>
+        <span id="webgpu-text"></span>
+        <button type="button" class="mini-btn" id="webgpu-apply">Apply</button>
+      </div>
+
+      <div class="custom-panel" id="custom-panel" hidden>
+        <div class="row-2">
+          <div class="field">
+            <label for="custom-vram">VRAM / RAM (GiB)</label>
+            <input id="custom-vram" type="number" min="4" max="2048" step="1" value="24">
+          </div>
+          <div class="field">
+            <label for="custom-bw">Bandwidth (GB/s)</label>
+            <input id="custom-bw" type="number" min="20" max="10000" step="10" value="500">
+          </div>
+        </div>
+        <div class="row-2">
+          <div class="field">
+            <label for="custom-backend">Backend</label>
+            <select id="custom-backend">
+              <option value="cuda">NVIDIA CUDA</option>
+              <option value="metal">Apple Metal</option>
+              <option value="rocm">AMD ROCm</option>
+              <option value="cpu">CPU Only</option>
+            </select>
+          </div>
+          <div class="field check-field">
+            <label class="check-lbl" for="custom-unified">
+              <input id="custom-unified" type="checkbox">
+              <span>Unified Memory</span>
+            </label>
+          </div>
+        </div>
+      </div>
+
       <div class="row-2">
         <div class="field">
-          <label for="v-quant">Quantization</label>
-          <select id="v-quant">
-            <option value="q4_k_m" selected>Q4_K_M</option>
-            <option value="q6_k">Q6_K</option>
-            <option value="q8_0">Q8_0</option>
-            <option value="fp16">FP16</option>
+          <label for="ctx-select">Default Context</label>
+          <select id="ctx-select">
+            <option value="8192">8k tokens</option>
+            <option value="32768">32k tokens</option>
+            <option value="65536">64k tokens</option>
+            <option value="131072">128k tokens</option>
           </select>
         </div>
         <div class="field">
-          <label for="v-kv">KV Cache</label>
-          <select id="v-kv">
-            <option value="q8_0" selected>Q8_0 (Rec.)</option>
-            <option value="f16">FP16</option>
-            <option value="q4_0">Q4_0</option>
+          <label for="kv-select">KV Cache Quant</label>
+          <select id="kv-select">
+            <option value="fp16">FP16 (Exact)</option>
+            <option value="q8_0">Q8_0 (Rec.)</option>
+            <option value="q4_0">Q4_0 (Compact)</option>
           </select>
         </div>
       </div>
-      <div class="field">
-        <div class="lbl-row">
-          <label for="v-ctx">Context Window</label>
-          <output id="out-v-ctx" for="v-ctx">32k tokens</output>
-        </div>
-        <input id="v-ctx" type="range" min="4" max="128" step="4" value="32">
-      </div>
-
-      <div class="kpi-strip">
-        <div class="kpi"><span>Total VRAM</span><strong id="v-total">81.8 GB</strong></div>
-        <div class="kpi"><span>Weights / KV</span><strong id="v-split">74.4 / 4.7 GB</strong></div>
-      </div>
-
-      <ul class="fit-list" id="v-list" aria-label="Hardware compatibility list"></ul>
-
-      <a class="ext-btn" id="v-link" href="https://nodebudget.dev/tools/local-llm-vram-mini-pc-checker/" target="_blank" rel="noopener">Open Full VRAM Matrix &amp; Ollama Flags →</a>
     </section>
 
-    <!-- TAB 2: CLAUDE MAX VS API & LOCAL -->
-    <section class="pane" id="pane-api" role="tabpanel" hidden>
-      <div class="field">
-        <div class="lbl-row">
-          <label for="a-hours">Coding Agent Hours / Week</label>
-          <output id="out-a-hours" for="a-hours">25 hrs/wk</output>
-        </div>
-        <input id="a-hours" type="range" min="4" max="60" step="1" value="25">
-      </div>
-      <div class="field">
-        <div class="lbl-row">
-          <label for="a-ctx">Avg Context / Turn (Before MCP)</label>
-          <output id="out-a-ctx" for="a-ctx">48k tokens</output>
-        </div>
-        <input id="a-ctx" type="range" min="8" max="140" step="4" value="48">
-      </div>
-      <div class="field">
-        <div class="lbl-row">
-          <label for="a-mcp">Attached MCP Servers</label>
-          <output id="out-a-mcp" for="a-mcp">6 servers</output>
-        </div>
-        <input id="a-mcp" type="range" min="0" max="20" step="1" value="6">
+    <section class="card" aria-labelledby="est-heading">
+      <div class="card-head">
+        <h2 id="est-heading">Quick GGUF Fit Estimator</h2>
+        <span class="attn-tag" id="est-attn">GQA</span>
       </div>
 
-      <div class="verdict-card">
-        <div class="v-tag">Lowest Monthly Path</div>
-        <strong id="a-winner">LiteLLM + MCP VPS ($58/mo)</strong>
-        <p id="a-note">Raw frontier API would run ~$245/mo at 25 hrs/wk.</p>
+      <div class="row-model">
+        <div class="field">
+          <label for="model-select">Reference Model</label>
+          <select id="model-select"></select>
+        </div>
+        <div class="field">
+          <label for="quant-select">Quant</label>
+          <select id="quant-select">
+            <option value="IQ2_XXS">IQ2_XXS</option>
+            <option value="Q2_K">Q2_K</option>
+            <option value="IQ3_XS">IQ3_XS</option>
+            <option value="Q3_K_M">Q3_K_M</option>
+            <option value="IQ4_XS">IQ4_XS</option>
+            <option value="Q4_0">Q4_0</option>
+            <option value="Q4_K_M" selected>Q4_K_M</option>
+            <option value="Q5_K_M">Q5_K_M</option>
+            <option value="Q6_K">Q6_K</option>
+            <option value="Q8_0">Q8_0</option>
+            <option value="FP16">FP16</option>
+          </select>
+        </div>
       </div>
 
-      <div class="mini-bars" id="a-bars"></div>
+      <div class="verdict-box">
+        <div class="verdict-top">
+          <span class="pill pill-ok" id="fit-pill">FITS</span>
+          <strong class="tok-speed" id="fit-speed">~145 tok/s</strong>
+        </div>
+        <div class="meter-track" aria-hidden="true">
+          <div class="meter-fill" id="fit-meter"></div>
+        </div>
+        <div class="verdict-nums">
+          <strong id="fit-total">5.7 / 22.6 GiB</strong>
+          <span id="fit-split">4.4 wt + 0.7 KV + 0.6 ovh</span>
+        </div>
+      </div>
 
-      <a class="ext-btn" id="a-link" href="https://nodebudget.dev/tools/claude-max-worth-it-calculator/" target="_blank" rel="noopener">Open Full Claude Max vs Local Calculator →</a>
+      <div class="cmd-row">
+        <span class="copy-wrap">
+          <button type="button" class="copy-btn" id="copy-llama">Copy llama-server</button>
+          <span class="status-tip" role="status" id="tip-llama"></span>
+        </span>
+        <span class="copy-wrap">
+          <button type="button" class="copy-btn" id="copy-ollama">Copy ollama</button>
+          <span class="status-tip" role="status" id="tip-ollama"></span>
+        </span>
+      </div>
     </section>
 
-    <!-- TAB 3: MCP SCHEMA TAX -->
-    <section class="pane" id="pane-mcp" role="tabpanel" hidden>
-      <div class="field">
-        <div class="lbl-row">
-          <label for="m-srv">Attached MCP Servers</label>
-          <output id="out-m-srv" for="m-srv">15 servers</output>
-        </div>
-        <input id="m-srv" type="range" min="1" max="30" step="1" value="15">
+    <section class="cli-card" aria-labelledby="cli-heading">
+      <div class="cli-top">
+        <strong id="cli-heading">Companion CLI · Local Audit &amp; MCP</strong>
+        <span class="copy-wrap">
+          <button type="button" class="mini-btn" id="copy-cli">Copy</button>
+          <span class="status-tip" role="status" id="tip-cli"></span>
+        </span>
       </div>
-      <div class="field">
-        <div class="lbl-row">
-          <label for="m-turns">Agent Turns / Day</label>
-          <output id="out-m-turns" for="m-turns">600 / day</output>
-        </div>
-        <input id="m-turns" type="range" min="40" max="2400" step="20" value="600">
-      </div>
-      <div class="field">
-        <div class="lbl-row">
-          <label for="m-price">Input Token Price ($/1M)</label>
-          <output id="out-m-price" for="m-price">$3.00 / M</output>
-        </div>
-        <input id="m-price" type="range" min="0.5" max="15" step="0.5" value="3">
-      </div>
-
-      <div class="kpi-strip">
-        <div class="kpi"><span>Schema / Turn</span><strong id="m-tok">46,575 tok</strong></div>
-        <div class="kpi"><span>Net Savings</span><strong id="m-save">$312/mo</strong></div>
-      </div>
-
-      <div class="verdict-card">
-        <div class="v-tag">Progressive MCP Gateway Impact</div>
-        <strong id="m-headline">Pays back an $8/mo VPS in 1 day</strong>
-        <p id="m-note">Strips static tool schemas by 92% down to ~3,800 tokens/turn.</p>
-      </div>
-
-      <a class="ext-btn" id="m-link" href="https://nodebudget.dev/tools/mcp-token-overhead-calculator/" target="_blank" rel="noopener">Open Full MCP Gateway Audit &amp; Compose →</a>
+      <code class="cli-code">uvx gguf-fit doctor</code>
+      <p class="cli-sub">Detects Apple wired-RAM limits, NVIDIA VRAM &amp; silent Ollama num_ctx truncation.</p>
     </section>
+
+    <a class="ext-btn" id="matrix-link" href="https://nodebudget.dev/tools/local-llm-vram-mini-pc-checker/" target="_blank" rel="noopener noreferrer">Open Full VRAM &amp; Hardware Break-Even Matrix ↗</a>
   </main>
 
   <footer class="ftr">
-    <span>Zero data collected · Pure local calculation</span>
-    <a href="https://nodebudget.dev/specs/" target="_blank" rel="noopener">Decision Specs</a>
+    <span>Local only · Zero telemetry</span>
+    <a href="https://nodebudget.dev/privacy/" target="_blank" rel="noopener noreferrer">Privacy</a>
   </footer>
-  <script src="popup.js"></script>
+
+  <script type="module" src="popup.js"></script>
 </body>
 </html>

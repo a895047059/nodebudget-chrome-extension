@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Zero-dependency builder: combines modular src/* files into a readable, non-obfuscated MV3 content.js
-// Guarantees content.js stays strictly in sync with unit-tested ESM parser & VRAM engine modules.
+// Zero-dependency builder: combines modular src/* files into a readable, unminified MV3 content.js.
+// Guarantees content.js stays strictly in sync with unit-tested ESM modules for Chrome & Firefox AMO.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -13,16 +13,21 @@ function stripModuleSyntax(src) {
   return src
     .replace(/^import\s+[\s\S]*?from\s+['"][^'"]+['"];?\s*$/gm, '')
     .replace(/^export\s+\{[\s\S]*?\};?\s*$/gm, '')
-    .replace(/^export\s+(?=(?:const|function|let|var)\s)/gm, '')
+    .replace(/^export\s+(?=(?:async\s+function|const|function|let|var)\s)/gm, '')
     .trim();
 }
 
 export function generateContentScriptSource() {
   const parts = [
-    ['src/vram-engine.mjs', 'KV-Cache Math, Hardware Verdicts & A-Layer URL Builder'],
+    ['src/rigs.mjs', 'Persistent "My Rig" Presets & Cross-Browser Storage Sync'],
+    ['src/vram-engine.mjs', 'Canonical VRAM, KV-Cache (MHA/GQA/MLA/SWA), MoE tok/s & Launch Commands'],
+    ['src/gguf-parser.mjs', 'Pure DataView GGUF v2/v3 Binary Header Parser & Multi-Shard Grouper'],
+    ['src/hf-inspector.mjs', 'Adaptive Range GGUF Fetcher & HF API/Tree/Config Inspector'],
     ['src/model-parser.mjs', 'HF/Ollama Route Filter & Model/Quant Parser'],
-    ['src/content-styles.js', 'Isolated Shadow DOM Stylesheet'],
-    ['src/content-app.js', 'Shadow DOM Overlay Controller'],
+    ['src/content-styles.js', 'Isolated Shadow DOM Stylesheets'],
+    ['src/bar-view.js', 'Shadow DOM Decision Bar Renderer & Copy Feedback'],
+    ['src/tree-badges.js', 'Inline HF /tree/main GGUF File-Table Badges'],
+    ['src/content-app.js', 'Shadow DOM Overlay & SPA Lifecycle Controller'],
   ];
 
   const blocks = parts.map(([rel, title]) => {
@@ -32,9 +37,9 @@ export function generateContentScriptSource() {
 
   return [
     '// GENERATED FILE — run `node scripts/build-content.mjs` after editing src/*',
-    '// NodeBudget Manifest V3 Contextual VRAM & Cloud GPU Decision Bar (Hugging Face & Ollama ONLY)',
-    '// Zero tracking, zero telemetry, zero remote code, zero affiliate links.',
-    '(function nodebudgetOverlay() {',
+    '// Local LLM VRAM & GGUF Fit Checker v2.0.0 (Hugging Face & Ollama ONLY)',
+    '// Unminified readable MV3 source — zero telemetry, zero remote code, zero affiliate links.',
+    '(function localLlmGgufFitOverlay() {',
     "  'use strict';",
     '',
     blocks.join('\n\n'),

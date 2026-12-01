@@ -1,186 +1,413 @@
-// Pure ES module: Exact config.json KV-cache math (GQA/MHA/MLA), VRAM hardware verdicts,
-// and A-layer NodeBudget deep-link builder. Zero DOM, zero network, zero affiliate links.
+// Pure ES module: Canonical LLM VRAM, KV-cache (MHA/GQA/MLA/SWA), MoE tok/s, partial-offload
+// (-ngl) fit engine, deterministic CLI launch commands, and A-layer NodeBudget URL builder.
+// Equations are shared 1:1 with `gguf-fit` (Python) for <= 0.01 GiB / 0.1 tok/s golden-vector parity.
 
-export const QUANT_SPECS = Object.freeze({
-  q4_k_m: { id: 'q4_k_m', label: 'Q4_K_M', bpp: 0.61, siteQuant: 'q4_k_m' },
-  q5_k_m: { id: 'q5_k_m', label: 'Q5_K_M', bpp: 0.71, siteQuant: 'q6_k' },
-  q6_k: { id: 'q6_k', label: 'Q6_K', bpp: 0.82, siteQuant: 'q6_k' },
-  fp8: { id: 'fp8', label: 'FP8', bpp: 1.04, siteQuant: 'q8_0' },
-  q8_0: { id: 'q8_0', label: 'Q8_0', bpp: 1.06, siteQuant: 'q8_0' },
-  fp16: { id: 'fp16', label: 'BF16', bpp: 2.0, siteQuant: 'fp16' },
+export const GIB = 1024 ** 3;
+
+export const BPP = Object.freeze({
+  FP16: 16.0,
+  BF16: 16.0,
+  Q8_0: 8.5,
+  Q6_K: 6.56,
+  Q5_K_M: 5.69,
+  Q4_K_M: 4.85,
+  Q4_0: 4.5,
+  IQ4_XS: 4.25,
+  Q3_K_M: 3.91,
+  IQ3_XS: 3.3,
+  Q2_K: 3.1,
+  IQ2_XXS: 2.06,
 });
 
-export const KV_SCALES = Object.freeze({
-  f16: 1.0,
-  q8_0: 0.54,
-  q4_0: 0.32,
+const EXTRA_BPP = Object.freeze({
+  F16: 16.0,
+  F32: 32.0,
+  FP32: 32.0,
+  FP8: 8.5,
+  Q5_K_S: 5.5,
+  Q5_0: 5.5,
+  Q4_K_S: 4.58,
+  IQ4_NL: 4.5,
+  Q3_K_L: 4.22,
+  Q3_K_S: 3.5,
+  Q2_K_L: 3.35,
+  IQ2_XS: 2.31,
+  IQ1_M: 1.75,
+  IQ1_S: 1.56,
+});
+
+export const KV_BYTES = Object.freeze({
+  fp16: 2.0,
+  q8_0: 1.0625,
+  q4_0: 0.5625,
+});
+
+export const EFF = Object.freeze({
+  cuda: 0.75,
+  metal: 0.78,
+  rocm: 0.68,
+  cpu: 0.55,
 });
 
 export function round1(n) {
-  return Number(n.toFixed(1));
+  return Number(Number(n).toFixed(1));
 }
 
 export function round2(n) {
-  return Number(n.toFixed(2));
+  return Number(Number(n).toFixed(2));
 }
 
-export function buildSpecDisplayLabel(paramsB, activeB, isMoE) {
-  const pStr = Number.isInteger(paramsB) ? String(paramsB) : String(round1(paramsB));
-  if (isMoE && activeB && activeB < paramsB * 0.75) {
-    const aStr = Number.isInteger(activeB) ? String(activeB) : String(round1(activeB));
-    return `${pStr}B-A${aStr}B MoE`;
+export function normalizeQuantName(q) {
+  const s = String(q || 'Q4_K_M').trim().toUpperCase().replace(/-/g, '_');
+  if (s === 'F16') return 'FP16';
+  if (s === 'INT8') return 'Q8_0';
+  if (s === 'INT4' || s === 'AWQ' || s === 'GPTQ') return 'Q4_K_M';
+  return s || 'Q4_K_M';
+}
+
+export function getBppForQuant(q) {
+  const norm = normalizeQuantName(q);
+  if (BPP[norm] !== undefined) return BPP[norm];
+  if (EXTRA_BPP[norm] !== undefined) return EXTRA_BPP[norm];
+  for (const key of Object.keys(BPP)) {
+    if (norm.includes(key)) return BPP[key];
   }
-  return isMoE ? `${pStr}B MoE` : `${pStr}B`;
+  return BPP.Q4_K_M;
+}
+
+export function normalizeKvQuant(kvQuant) {
+  const raw = String(kvQuant || 'q8_0').trim().toLowerCase();
+  if (raw === 'f16' || raw === 'fp16') return 'fp16';
+  if (raw === 'q4_0' || raw === 'q4') return 'q4_0';
+  return 'q8_0';
 }
 
 /**
- * Compute exact FP16 & Q8_0 KV-cache MiB per 1,024 tokens from Hugging Face config.json.
- * Supports standard GQA/MHA/MQA, nested VLM text_config, and DeepSeek MLA (kv_lora_rank).
+ * Compute usable VRAM/unified-memory budget in GiB for a hardware rig.
  */
-export function computeExactKvMbPer1k(rawConfig) {
+export function computeUsableVram(rig = {}) {
+  const explicit = Number(rig.usableGiB ?? rig.usable_gib);
+  if (Number.isFinite(explicit) && explicit > 0) return explicit;
+
+  const backend = String(rig.backend || 'cuda').toLowerCase();
+  const kind = String(rig.kind || '').toLowerCase();
+  const ramGiB = Number(rig.ramGiB ?? rig.ram_gib ?? rig.vramGiB ?? rig.vram_gib ?? 24);
+  const vramGiB = Number(rig.vramGiB ?? rig.vram_gib ?? ramGiB);
+  const isApple = kind === 'apple_silicon' || backend === 'metal';
+  const isStrix = kind === 'strix_halo' || (backend === 'rocm' && Boolean(rig.unified));
+
+  if (isApple) {
+    return ramGiB >= 64 ? ramGiB * 0.80 : ramGiB * 0.75;
+  }
+  if (isStrix || rig.unified === true || backend === 'cpu') {
+    return ramGiB * 0.75;
+  }
+  return vramGiB * 0.94;
+}
+
+function resolveSwaFullLayers(arch, numLayers, model) {
+  const explicitFull = Number(model.fullLayers ?? model.full_layers);
+  if (Number.isFinite(explicitFull) && explicitFull >= 0) {
+    return Math.min(numLayers, Math.floor(explicitFull));
+  }
+  const ratio = String(model.swaFullRatio ?? model.swa_full_ratio ?? '').toLowerCase();
+  const archLower = String(arch || '').toLowerCase();
+  if (ratio === 'gemma2' || ratio === '1:1' || /gemma[-_]?2/.test(archLower)) {
+    return Math.floor(numLayers / 2);
+  }
+  if (ratio === 'gemma3' || ratio === '1:6' || /gemma[-_]?3/.test(archLower)) {
+    return Math.floor(numLayers / 6);
+  }
+  return 0;
+}
+
+/**
+ * Fallback transformer architecture estimate when neither GGUF headers nor config.json are available
+ * (e.g., Ollama library pages or gated HF repos).
+ */
+export function estimateFallbackArch(paramsB, isMoE = false, activeB = null) {
+  const p = Number(paramsB) || 8;
+  let numLayers = 32;
+  let hiddenSize = 4096;
+  let numHeads = 32;
+  let numKvHeads = 8;
+  if (p <= 4) { numLayers = 28; hiddenSize = 2560; numHeads = 20; numKvHeads = 4; }
+  else if (p <= 9) { numLayers = 32; hiddenSize = 4096; numHeads = 32; numKvHeads = 8; }
+  else if (p <= 16) { numLayers = 48; hiddenSize = 5120; numHeads = 40; numKvHeads = 8; }
+  else if (p <= 38) { numLayers = isMoE ? 48 : 64; hiddenSize = isMoE ? 2048 : 5120; numHeads = isMoE ? 32 : 40; numKvHeads = isMoE ? 4 : 8; }
+  else if (p <= 80) { numLayers = 80; hiddenSize = 8192; numHeads = 64; numKvHeads = 8; }
+  else if (p <= 150) { numLayers = 48; hiddenSize = 5120; numHeads = 40; numKvHeads = 8; }
+  else { numLayers = 64; hiddenSize = 6144; numHeads = 48; numKvHeads = 8; }
+
+  const keyLength = 128;
+  const valueLength = 128;
+  let expertCount = 0;
+  let expertUsedCount = 0;
+  if (isMoE) {
+    expertCount = 128;
+    const ratio = activeB && activeB > 0 && activeB < p ? activeB / p : 0.1;
+    expertUsedCount = Math.max(1, Math.round(expertCount * ratio));
+  }
+  return {
+    arch: isMoE ? 'moe' : 'llama',
+    numLayers,
+    hiddenSize,
+    numHeads,
+    numKvHeads,
+    keyLength,
+    valueLength,
+    kvLoraRank: 0,
+    qkRopeHeadDim: 0,
+    slidingWindow: 0,
+    expertCount,
+    expertUsedCount,
+    paramsB: p,
+    source: 'heuristic',
+  };
+}
+
+/**
+ * Parse Hugging Face config.json into canonical model architecture fields for computeFit().
+ */
+export function parseConfigJsonArch(rawConfig) {
   if (!rawConfig || typeof rawConfig !== 'object') return null;
   const cfg = rawConfig.text_config && typeof rawConfig.text_config === 'object'
     ? rawConfig.text_config
     : rawConfig;
 
   const numLayers = Number(cfg.num_hidden_layers ?? cfg.n_layer ?? cfg.num_layers);
-  if (!Number.isFinite(numLayers) || numLayers <= 0 || numLayers > 1000) {
+  if (!Number.isFinite(numLayers) || numLayers <= 0 || numLayers > 1000) return null;
+
+  const arch = String(cfg.model_type || rawConfig.model_type || (rawConfig.architectures?.[0] ?? 'llama')).toLowerCase();
+  const numHeads = Number(cfg.num_attention_heads ?? cfg.n_head ?? cfg.num_heads) || 0;
+  const hiddenSize = Number(cfg.hidden_size ?? cfg.n_embd ?? cfg.d_model) || 0;
+  let numKvHeads = Number(cfg.num_key_value_heads ?? cfg.num_kv_heads);
+  if (!Number.isFinite(numKvHeads) || numKvHeads <= 0) {
+    numKvHeads = cfg.multi_query === true ? 1 : numHeads;
+  }
+
+  const kvLoraRank = Number(cfg.kv_lora_rank ?? 0) || 0;
+  const qkRopeHeadDim = Number(cfg.qk_rope_head_dim ?? 0) || 0;
+  const headDim = Number(cfg.head_dim ?? 0) || (numHeads > 0 && hiddenSize > 0 ? hiddenSize / numHeads : 0);
+  if (kvLoraRank <= 0 && (!Number.isFinite(headDim) || headDim <= 0 || numKvHeads <= 0)) {
     return null;
   }
 
-  const numExperts = Number(
-    cfg.num_local_experts ?? cfg.n_routed_experts ?? cfg.num_experts ?? rawConfig.num_local_experts ?? 0,
-  );
-  const activeExperts = Number(
-    cfg.num_experts_per_tok ?? cfg.num_selected_experts ?? rawConfig.num_experts_per_tok ?? 0,
-  );
-  const isMoE = Number.isFinite(numExperts) && numExperts > 1;
+  const slidingWindow = Number(cfg.sliding_window ?? 0) || 0;
+  const expertCount = Number(cfg.num_local_experts ?? cfg.n_routed_experts ?? cfg.num_experts ?? rawConfig.num_local_experts ?? 0) || 0;
+  const expertUsedCount = Number(cfg.num_experts_per_tok ?? cfg.num_selected_experts ?? rawConfig.num_experts_per_tok ?? 0) || 0;
   const maxContext = Number(cfg.max_position_embeddings ?? cfg.n_positions ?? 0) || null;
 
-  let configQuantKey = null;
-  let configQuantLabel = null;
+  let configQuant = null;
   const qCfg = rawConfig.quantization_config || cfg.quantization_config;
   if (qCfg && typeof qCfg === 'object') {
     const method = String(qCfg.quant_method || '').toLowerCase();
     const bits = Number(qCfg.bits || 0);
-    if (method === 'fp8' || method === 'fbgemm_fp8') {
-      configQuantKey = 'fp8';
-      configQuantLabel = 'FP8';
-    } else if (bits === 4 || method === 'awq' || method === 'gptq') {
-      configQuantKey = 'q4_k_m';
-      configQuantLabel = method ? method.toUpperCase() : '4-BIT';
-    } else if (bits === 8) {
-      configQuantKey = 'q8_0';
-      configQuantLabel = 'INT8';
-    }
+    if (method === 'fp8' || method === 'fbgemm_fp8') configQuant = 'FP8';
+    else if (bits === 4 || method === 'awq' || method === 'gptq') configQuant = 'Q4_K_M';
+    else if (bits === 8) configQuant = 'Q8_0';
   }
-
-  // DeepSeek Multi-head Latent Attention (MLA): caches compressed latent vector per layer
-  const kvLoraRank = Number(cfg.kv_lora_rank);
-  const qkRopeHeadDim = Number(cfg.qk_rope_head_dim);
-  if (Number.isFinite(kvLoraRank) && kvLoraRank > 0 && Number.isFinite(qkRopeHeadDim) && qkRopeHeadDim >= 0) {
-    const kvMbPer1kFp16 = round2((2 * numLayers * (kvLoraRank + qkRopeHeadDim)) / 1024);
-    return {
-      kvMbPer1kFp16,
-      kvMbPer1kQ8: round2(kvMbPer1kFp16 * KV_SCALES.q8_0),
-      attentionType: 'MLA',
-      numLayers,
-      numKvHeads: null,
-      headDim: kvLoraRank + qkRopeHeadDim,
-      isMoE,
-      numExperts: isMoE ? numExperts : null,
-      activeExperts: isMoE && activeExperts > 0 ? activeExperts : null,
-      maxContext,
-      configQuantKey,
-      configQuantLabel,
-    };
-  }
-
-  const numAttnHeads = Number(cfg.num_attention_heads ?? cfg.n_head ?? cfg.num_heads);
-  const hiddenSize = Number(cfg.hidden_size ?? cfg.n_embd ?? cfg.d_model);
-  let numKvHeads = Number(cfg.num_key_value_heads ?? cfg.num_kv_heads);
-  if (!Number.isFinite(numKvHeads) || numKvHeads <= 0) {
-    if (cfg.multi_query === true) {
-      numKvHeads = 1;
-    } else if (Number.isFinite(numAttnHeads) && numAttnHeads > 0) {
-      numKvHeads = numAttnHeads;
-    } else {
-      return null;
-    }
-  }
-
-  let headDim = Number(cfg.head_dim);
-  if (!Number.isFinite(headDim) || headDim <= 0) {
-    if (Number.isFinite(hiddenSize) && hiddenSize > 0 && Number.isFinite(numAttnHeads) && numAttnHeads > 0) {
-      headDim = hiddenSize / numAttnHeads;
-    } else {
-      return null;
-    }
-  }
-  if (!Number.isFinite(headDim) || headDim <= 0 || headDim > 4096) {
-    return null;
-  }
-
-  // Standard GQA/MHA FP16 KV cache per 1,024 tokens: (4 * L * H_kv * D) / 1024 MiB
-  const kvMbPer1kFp16 = round2((4 * numLayers * numKvHeads * headDim) / 1024);
-  const attentionType = Number.isFinite(numAttnHeads) && numKvHeads < numAttnHeads ? 'GQA' : 'MHA';
 
   return {
-    kvMbPer1kFp16,
-    kvMbPer1kQ8: round2(kvMbPer1kFp16 * KV_SCALES.q8_0),
-    attentionType,
+    arch,
     numLayers,
+    hiddenSize,
+    numHeads,
     numKvHeads,
-    headDim: round1(headDim),
-    isMoE,
-    numExperts: isMoE ? numExperts : null,
-    activeExperts: isMoE && activeExperts > 0 ? activeExperts : null,
+    keyLength: headDim,
+    valueLength: headDim,
+    kvLoraRank,
+    qkRopeHeadDim,
+    slidingWindow,
+    expertCount: expertCount > 1 ? expertCount : 0,
+    expertUsedCount: expertCount > 1 && expertUsedCount > 0 ? expertUsedCount : 0,
     maxContext,
-    configQuantKey,
-    configQuantLabel,
+    configQuant,
+    source: 'config.json',
   };
 }
 
-function estimateFallbackKvMbPer1kFp16(paramsB, isMoE) {
-  if (paramsB <= 9) return 130;
-  if (paramsB <= 16) return 195;
-  if (paramsB <= 36) return isMoE ? 140 : 260;
-  if (paramsB <= 80) return isMoE ? 210 : 325;
-  if (paramsB <= 150) return isMoE ? 280 : 380;
-  if (paramsB <= 300) return isMoE ? 340 : 480;
-  return isMoE ? 220 : 640;
-}
+/**
+ * Canonical VRAM & Decode Throughput Fit Engine (1:1 parity with Python `gguf-fit`).
+ *
+ * @param {object} model - Model architecture & size fields (camelCase or snake_case).
+ * @param {object} rig - Hardware profile `{ vramGiB, ramGiB?, bwGBs, backend, unified?, kind? }`.
+ * @param {object} [options] - `{ ctx?: number, ctxK?: number, kvQuant?: 'fp16'|'q8_0'|'q4_0', quant?: string }`.
+ * @returns {object} Exact fit breakdown: weightsGiB, kvGiB, overheadGiB, totalGiB, usableGiB,
+ *   headroomGiB, status ('FITS'|'TIGHT'|'PARTIAL'|'OOM'), ngl, numLayers, offloadRatio,
+ *   activeGiB, tokPerSec, attentionType, ctx, kvQuant, quant.
+ */
+export function computeFit(model = {}, rig = {}, options = {}) {
+  const ctx = Number(options.ctx) > 0
+    ? Math.floor(Number(options.ctx))
+    : (Number(options.ctxK) > 0 ? Math.floor(Number(options.ctxK) * 1024) : 8192);
+  const kvQuant = normalizeKvQuant(options.kvQuant ?? options.kv_quant ?? 'fp16');
+  const kvBytes = KV_BYTES[kvQuant] ?? 2.0;
 
-function classifyHardwareFit(totalGb, usableGb) {
-  const headroomGb = round1(usableGb - totalGb);
-  if (headroomGb >= 4) return { status: 'PASS', tone: 'ok', headroomGb };
-  if (headroomGb >= 0) return { status: 'TIGHT', tone: 'warn', headroomGb };
-  return { status: 'OOM', tone: 'bad', headroomGb };
-}
+  const quant = normalizeQuantName(options.quant ?? model.quant ?? model.quantType ?? 'Q4_K_M');
+  const totalBytes = Number(model.totalBytes ?? model.total_bytes ?? 0);
+  const paramsB = Number(model.paramsB ?? model.params_b ?? 0);
+  const bpp = getBppForQuant(quant);
+  const weightsGiB = totalBytes > 0
+    ? totalBytes / GIB
+    : (paramsB * 1e9 * bpp / 8) / GIB;
 
-function classifyCloudGpu(totalGb) {
-  if (totalGb <= 31) {
-    return { label: 'Cloud L40S/5090', priceText: '~$0.55–$0.85/hr', tier: 'single_5090_l40s' };
+  const arch = String(model.arch ?? model.architecture ?? 'llama');
+  const numLayers = Math.max(1, Math.floor(Number(model.numLayers ?? model.num_layers ?? 32) || 32));
+  const hiddenSize = Number(model.hiddenSize ?? model.hidden_size ?? 4096) || 4096;
+  const numHeads = Math.max(1, Number(model.numHeads ?? model.num_heads ?? 32) || 32);
+  const numKvHeads = Math.max(1, Number(model.numKvHeads ?? model.num_kv_heads ?? numHeads) || numHeads);
+  const keyLength = Number(model.keyLength ?? model.key_length ?? 0) || 0;
+  const valueLength = Number(model.valueLength ?? model.value_length ?? 0) || 0;
+  const kvLoraRank = Number(model.kvLoraRank ?? model.kv_lora_rank ?? 0) || 0;
+  const qkRopeHeadDim = Number(model.qkRopeHeadDim ?? model.qk_rope_head_dim ?? 0) || 0;
+  const slidingWindow = Number(model.slidingWindow ?? model.sliding_window ?? 0) || 0;
+  const expertCount = Number(model.expertCount ?? model.expert_count ?? 0) || 0;
+  const expertUsedCount = Number(model.expertUsedCount ?? model.expert_used_count ?? 0) || 0;
+
+  let kvBytesTotal = 0;
+  let attentionType = 'GQA';
+  if (kvLoraRank > 0) {
+    attentionType = 'MLA';
+    kvBytesTotal = numLayers * ctx * (kvLoraRank + qkRopeHeadDim) * kvBytes;
+  } else {
+    const kDim = keyLength > 0 ? keyLength : (hiddenSize / numHeads);
+    const vDim = valueLength > 0 ? valueLength : kDim;
+    let effectiveLayerTokens = numLayers * ctx;
+    if (slidingWindow > 0 && slidingWindow < ctx) {
+      attentionType = 'SWA';
+      const fullLayers = resolveSwaFullLayers(arch, numLayers, model);
+      const swaLayers = numLayers - fullLayers;
+      effectiveLayerTokens = fullLayers * ctx + swaLayers * Math.min(ctx, slidingWindow);
+    } else {
+      attentionType = numKvHeads < numHeads ? 'GQA' : 'MHA';
+    }
+    kvBytesTotal = effectiveLayerTokens * numKvHeads * (kDim + vDim) * kvBytes;
   }
-  if (totalGb <= 46) {
-    return { label: 'Cloud L40S 48G', priceText: '~$0.85/hr', tier: 'single_l40s' };
+
+  const kvGiB = kvBytesTotal / GIB;
+  const overheadGiB = Math.max(0.5, 0.4 + 0.03 * weightsGiB + 0.06 * kvGiB);
+  const totalGiB = weightsGiB + kvGiB + overheadGiB;
+  const usableGiB = computeUsableVram(rig);
+  const headroomGiB = usableGiB - totalGiB;
+
+  let status;
+  let ngl = numLayers;
+  if (totalGiB <= usableGiB * 0.90) {
+    status = 'FITS';
+  } else if (totalGiB <= usableGiB) {
+    status = 'TIGHT';
+  } else {
+    const perLayerGiB = weightsGiB / Math.max(1, numLayers);
+    ngl = Math.max(0, Math.min(numLayers, Math.floor((usableGiB - kvGiB - overheadGiB) / Math.max(1e-9, perLayerGiB))));
+    status = ngl >= 1 ? 'PARTIAL' : 'OOM';
   }
-  if (totalGb <= 78) {
-    return { label: 'Cloud 2×L40S / H100', priceText: '~$1.70–$2.30/hr', tier: 'single_h100' };
+
+  const isMoE = expertCount > 0 && expertUsedCount > 0;
+  const activeGiB = isMoE
+    ? weightsGiB * (0.08 + 0.92 * (expertUsedCount / expertCount))
+    : weightsGiB;
+
+  const backend = String(rig.backend || 'cuda').toLowerCase();
+  const bwGBs = Math.max(1, Number(rig.bwGBs ?? rig.bw_gbs ?? 500) || 500);
+  const eff = EFF[backend] ?? 0.75;
+
+  let tokPerSec;
+  if (totalGiB <= usableGiB) {
+    tokPerSec = (bwGBs * eff) / Math.max(0.1, activeGiB + kvGiB * 0.5);
+  } else {
+    const offload = ngl / Math.max(1, numLayers);
+    const tGpu = (activeGiB * offload + kvGiB * 0.5) / Math.max(1e-6, bwGBs * eff);
+    const tCpu = (activeGiB * (1 - offload)) / (50 * 0.55);
+    tokPerSec = 1 / Math.max(1e-6, tGpu + tCpu);
   }
-  if (totalGb <= 156) {
-    return { label: 'Cloud 2×H100', priceText: '~$3.80–$4.80/hr', tier: 'dual_h100' };
-  }
-  return { label: 'Cloud 4–8×H100', priceText: '~$8.00+/hr', tier: 'multi_h100' };
+
+  const tone = status === 'FITS' ? 'ok' : (status === 'TIGHT' || status === 'PARTIAL' ? 'warn' : 'bad');
+
+  return {
+    weightsGiB: round2(weightsGiB),
+    kvGiB: round2(kvGiB),
+    overheadGiB: round2(overheadGiB),
+    totalGiB: round2(totalGiB),
+    usableGiB: round2(usableGiB),
+    headroomGiB: round2(headroomGiB),
+    status,
+    tone,
+    ngl,
+    numLayers,
+    offloadRatio: round2(ngl / Math.max(1, numLayers)),
+    activeGiB: round2(activeGiB),
+    tokPerSec: round1(tokPerSec),
+    attentionType,
+    isMoE,
+    ctx,
+    kvQuant,
+    quant,
+  };
 }
 
 /**
- * Map arbitrary model parameters + quantization to closest NodeBudget A-layer calculator URLs.
- * Pure A-layer tools only — zero affiliate redirects.
+ * Pick the highest-quality quantization that fits (FITS preferred, then TIGHT) on the user's rig.
  */
-export function buildNodeBudgetUrls(spec, estimate) {
-  const paramsB = Number(spec?.paramsB || 32);
-  const isMoE = Boolean(spec?.isMoE);
+export function findBestFitQuant(ggufGroups, archSpec, rig, options = {}) {
+  if (!Array.isArray(ggufGroups) || ggufGroups.length === 0) return null;
+  const evaluated = ggufGroups
+    .filter((g) => !g.isMmproj && g.totalBytes > 0)
+    .map((group) => ({
+      group,
+      fit: computeFit({ ...archSpec, totalBytes: group.totalBytes, quant: group.quant }, rig, options),
+    }))
+    .sort((a, b) => b.group.totalBytes - a.group.totalBytes);
+
+  return (
+    evaluated.find((x) => x.fit.status === 'FITS') ||
+    evaluated.find((x) => x.fit.status === 'TIGHT') ||
+    evaluated[evaluated.length - 1] ||
+    null
+  );
+}
+
+/**
+ * Compile deterministic 1-click copyable launch commands for llama-server, ollama, vllm, and gguf-fit.
+ */
+export function buildLaunchCommands({
+  site = 'huggingface',
+  repoSlug = '',
+  quant = 'Q4_K_M',
+  fit = {},
+  ollamaTag = '',
+} = {}) {
+  const ctx = fit.ctx || 32768;
+  const kvQuant = normalizeKvQuant(fit.kvQuant || 'q8_0');
+  const ngl = fit.status === 'FITS' || fit.status === 'TIGHT' ? 99 : Math.max(0, fit.ngl ?? 0);
+  const kvFlags = kvQuant === 'fp16' ? '' : ` -ctk ${kvQuant} -ctv ${kvQuant}`;
+  const ollamaKv = kvQuant === 'fp16' ? 'f16' : kvQuant;
+
+  const targetHf = repoSlug ? `${repoSlug}:${quant}` : `model:${quant}`;
+  const llamaServer = `llama-server -hf ${targetHf} -c ${ctx} -ngl ${ngl} --flash-attn on${kvFlags}`;
+
+  const ollamaTarget = site === 'ollama'
+    ? (ollamaTag || repoSlug || 'qwen2.5-coder:7b')
+    : `hf.co/${targetHf}`;
+  const ollama = `OLLAMA_FLASH_ATTENTION=1 OLLAMA_KV_CACHE_TYPE=${ollamaKv} OLLAMA_CONTEXT_LENGTH=${ctx} ollama run ${ollamaTarget}`;
+
+  const vllmKv = kvQuant !== 'fp16' ? ' --kv-cache-dtype fp8' : '';
+  const vllmTarget = repoSlug || 'org/model';
+  const vllm = `vllm serve ${vllmTarget} --max-model-len ${ctx} --gpu-memory-utilization 0.90${vllmKv}`;
+
+  const ggufFitCli = site === 'huggingface' && repoSlug
+    ? `uvx gguf-fit ${repoSlug}`
+    : `uvx gguf-fit --ctx ${ctx} --kv ${kvQuant}`;
+
+  return { llamaServer, ollama, vllm, ggufFitCli };
+}
+
+/**
+ * Build strictly A-layer NodeBudget deep links (zero affiliate redirects).
+ */
+export function buildNodeBudgetUrls(spec = {}, fit = {}) {
+  const paramsB = Number(spec.paramsB || 32);
+  const isMoE = Boolean(spec.isMoE || fit.isMoE);
   let modelId = 'qwen_32b';
   if (paramsB <= 10) modelId = 'qwen_7b';
   else if (paramsB <= 20) modelId = 'qwen_14b';
@@ -189,14 +416,17 @@ export function buildNodeBudgetUrls(spec, estimate) {
   else if (paramsB <= 170) modelId = 'moe_122b';
   else modelId = 'moe_235b';
 
-  const quantSpec = QUANT_SPECS[estimate?.quantKey || spec?.quantKey] || QUANT_SPECS.q4_k_m;
-  const ctxK = Number(estimate?.ctxK || 32);
-  const kvQuant = estimate?.kvQuant || 'q8_0';
-  const modelClass = paramsB <= 45 ? '32b_dense' : paramsB <= 90 && !isMoE ? '70b_dense' : '120b_moe';
+  const qNorm = normalizeQuantName(fit.quant || spec.quant || 'Q4_K_M');
+  const siteQuant = qNorm === 'FP16' || qNorm === 'BF16'
+    ? 'fp16'
+    : (qNorm === 'Q8_0' || qNorm === 'FP8' ? 'q8_0' : (qNorm === 'Q6_K' ? 'q6_k' : 'q4_k_m'));
+  const ctxK = Math.max(4, Math.round((fit.ctx || 32768) / 1024));
+  const kvQuant = normalizeKvQuant(fit.kvQuant || 'q8_0');
+  const modelClass = paramsB <= 45 ? '32b_dense' : (paramsB <= 90 && !isMoE ? '70b_dense' : '120b_moe');
 
   const vramParams = new URLSearchParams({
     model: modelId,
-    q: quantSpec.siteQuant,
+    q: siteQuant,
     ctx: String(ctxK),
     kv: kvQuant,
     from: 'ext',
@@ -206,66 +436,9 @@ export function buildNodeBudgetUrls(spec, estimate) {
   return {
     vramCheckerUrl: `https://nodebudget.dev/tools/local-llm-vram-mini-pc-checker/?${vramParams.toString()}`,
     breakEvenUrl: `https://nodebudget.dev/tools/llm-api-vs-local-vs-gpu/?${breakEvenParams.toString()}`,
+    strixSpecUrl: 'https://nodebudget.dev/specs/strix-halo-128gb-vs-mac-mini-m4-pro/',
+    methodologyUrl: 'https://nodebudget.dev/guides/claude-code-local-llm-vs-gpu-cloud-break-even/',
     mappedModelId: modelId,
     mappedModelClass: modelClass,
   };
-}
-
-/**
- * Calculate total VRAM, hardware verdicts (M4 Pro 48G, Strix Halo 128G, Cloud GPU), and A-layer URLs.
- */
-export function estimateModelVram(spec, options = {}) {
-  if (!spec || !Number.isFinite(spec.paramsB) || spec.paramsB <= 0) return null;
-
-  const exactKv = options.exactKv || null;
-  const isMoE = Boolean(spec.isMoE || exactKv?.isMoE);
-  const quantKey =
-    options.quantOverride ||
-    (spec.quantDetected ? spec.quantKey : exactKv?.configQuantKey || spec.quantKey || 'q4_k_m');
-  const quantSpec = QUANT_SPECS[quantKey] || QUANT_SPECS.q4_k_m;
-  const quantLabel = options.quantOverride
-    ? quantSpec.label
-    : spec.quantDetected
-      ? spec.quantLabel
-      : exactKv?.configQuantLabel || quantSpec.label;
-
-  const ctxK = Number.isFinite(options.ctxK) ? options.ctxK : 32;
-  const kvQuant = options.kvQuant && KV_SCALES[options.kvQuant] ? options.kvQuant : 'q8_0';
-  const kvScale = KV_SCALES[kvQuant];
-
-  const kvMbPer1kFp16 = exactKv?.kvMbPer1kFp16 ?? estimateFallbackKvMbPer1kFp16(spec.paramsB, isMoE);
-  const weightsGb = round1(spec.paramsB * quantSpec.bpp);
-  const kvGb = round1((kvMbPer1kFp16 * ctxK * kvScale) / 1024);
-  const overheadGb = round1(1.2 + Math.min(2.8, spec.paramsB * 0.015));
-  const totalGb = round1(weightsGb + kvGb + overheadGb);
-
-  const m4Pro48 = classifyHardwareFit(totalGb, 37);
-  const strixHalo128 = classifyHardwareFit(totalGb, 96);
-  const cloudGpu = classifyCloudGpu(totalGb);
-
-  const mergedSpec = { ...spec, isMoE, quantKey, quantLabel };
-  const result = {
-    paramsB: spec.paramsB,
-    activeB: spec.activeB,
-    isMoE,
-    displayLabel: buildSpecDisplayLabel(spec.paramsB, spec.activeB, isMoE),
-    quantKey,
-    quantLabel,
-    ctxK,
-    kvQuant,
-    kvSource: exactKv ? 'config.json' : 'heuristic',
-    kvMbPer1kFp16,
-    kvMbPer1kQ8: round2(kvMbPer1kFp16 * KV_SCALES.q8_0),
-    attentionType: exactKv?.attentionType || null,
-    weightsGb,
-    kvGb,
-    overheadGb,
-    totalGb,
-    m4Pro48,
-    strixHalo128,
-    cloudGpu,
-  };
-
-  result.urls = buildNodeBudgetUrls(mergedSpec, result);
-  return result;
 }
